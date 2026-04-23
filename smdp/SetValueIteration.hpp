@@ -38,10 +38,11 @@ namespace MDP
 
         typedef boost::unordered_map<Transition, double, TransitionHash, TransitionHash> MDPTransitions;
 
-        double bellmanUpdateMax(std::vector<double>& values, const MDPTransitions& transitions, bool pessimistic) const;
+        double bellmanUpdateMax(std::vector<double>& values, const MDPTransitions& transitions,
+            bool pessimistic, bool maxPolicy) const;
 
         void extractPolicyMax(const std::vector<double>& values,
-                      SMDP::Policy& policy, bool pessimistic) const;
+                      SMDP::Policy& policy, bool pessimistic, bool maxPolicy) const;
 
         const SMDP& smdp_;
         double discount_;

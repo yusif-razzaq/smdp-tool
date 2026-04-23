@@ -10,8 +10,9 @@
 void readFile(const char* filename, MDP::SMDP &smdp,
 	std::vector<MDP::State>& vecState, std::vector<MDP::Action>& vecAction)
 {
-	unsigned stateNum, actNum, termState, termNum, cur, act, dest;
-	std::vector<unsigned int> stateTerm;
+	unsigned stateNum, actNum, reachState, reachNum, avoidState, avoidNum, cur, act, clusterSize;
+	std::set<unsigned int> reachStates;
+	std::set<unsigned int> avoidStates;
 	double prob;
 	std::ifstream fin (filename);
 
@@ -21,35 +22,29 @@ void readFile(const char* filename, MDP::SMDP &smdp,
 		return;
 	}
 	
-	// read the first 3 numbers
-	fin >> stateNum >> actNum >> termNum;
+	// read model size and goal/unsafe set sizes
+	fin >> stateNum >> actNum >> reachNum;
 
-	//std::cout << "StateNum = " << stateNum << "; actNum = " << actNum << "; termNum = " << termNum << std::endl;
-
-	// read terminal states
-	for (unsigned int i =0; i< termNum; i++)
+	// read reach states
+	for (unsigned int i = 0; i < reachNum; i++)
 	{
-		fin >> termState;
-		//std::cout << termState << std::endl;
-		stateTerm.push_back(termState);
+		fin >> reachState;
+		reachStates.insert(reachState);
 	}
 
-	// add smdp states with the correct value
+	// read avoid states
+	fin >> avoidNum;
+	for (unsigned int i = 0; i < avoidNum; i++)
+	{
+		fin >> avoidState;
+		avoidStates.insert(avoidState);
+	}
+
+	// assign value 1 to reach states and 0 to avoid/non-terminal states
 	for (unsigned int i=0; i<stateNum; i++)
 	{
 		vecState.push_back(MDP::State(i));
-
-		bool termFlag = false;
-		for (unsigned int j=0 ; j<stateTerm.size(); j++)
-		{
-			if (stateTerm[j] == i)
-			{
-				termFlag = true;
-				break;
-			}
-		}
-
-		if (termFlag)
+		if (reachStates.find(i) != reachStates.end())
 			smdp.addState(&vecState[i], 1.0);
 		else
 			smdp.addState(&vecState[i], 0.0);
@@ -63,26 +58,26 @@ void readFile(const char* filename, MDP::SMDP &smdp,
 	}
 
 	// add transitions
+	// Format: state action cluster_size cluster_state1 ... cluster_stateN probability
 	while (!fin.eof()) {
 		fin >> cur;
 		if (fin.eof())
 			break;
 
-		fin >> act >> dest >> prob;
+		fin >> act >> clusterSize;
 
-		bool termFlag = false;
-
-		//fin >> cur >> act >> dest >> pmin >> pmax;
-
-		for (unsigned int i = 0; i < stateTerm.size(); i++) {
-			if (stateTerm[i] == cur) {
-				termFlag = true;
-				break;
-			}
+		std::set<MDP::State::StateID> cluster;
+		for (unsigned int i = 0; i < clusterSize; i++)
+		{
+			unsigned int stateId;
+			fin >> stateId;
+			cluster.insert(stateId);
 		}
 
-		if (!termFlag)
-			smdp.addTransition(cur, act, {dest}, prob);
+		fin >> prob;
+
+		if (avoidStates.find(cur) == avoidStates.end() && reachStates.find(cur) == reachStates.end())
+			smdp.addTransition(cur, act, cluster, prob);
 	}
 	fin.close();
 }
@@ -158,27 +153,34 @@ int main(int argc, char **argv)
 	//---------------------------------------------------------------------------------------------------
 	MDP::SetValueIteration ivi(smdp);
 
-	MDP::SMDP::Policy policy;
-	std::vector<double> values;
+	MDP::SMDP::Policy optimisticPolicy;
+	MDP::SMDP::Policy pessimisticPolicy;
+	std::vector<double> optimisticVals;
+	std::vector<double> pessimisticVals;
 
 	// set the dicount rate
 	ivi.setDiscount(1.);
 
-	// compute values for the optimistic case
-	ivi.computeOptimisticPolicy(policy, maxPolicy, values, iterationNum, eps);
-
-	// compute values for the pessimistic case
-	ivi.computePessimisticPolicy(policy, !maxPolicy, values, iterationNum, eps);
+	// compute upper and lower satisfaction bounds
+	ivi.computeOptimisticPolicy(optimisticPolicy, maxPolicy, optimisticVals, iterationNum, eps);
+	ivi.computePessimisticPolicy(pessimisticPolicy, maxPolicy, pessimisticVals, iterationNum, eps);
 	//--------------------------------------------------------------------------------------------------
 	
 
 	// print policy & bounds
 	std::cout << std::endl;
-	for (MDP::SMDP::Policy::iterator it = policy.begin(); it != policy.end(); it++)
+	for (unsigned int s = 0; s < smdp.getNumStates(); s++)
 	{
-		int mu = it->second;
+		int optAction = optimisticPolicy.find(s) != optimisticPolicy.end() ? optimisticPolicy[s] : -1;
+		int pessAction = pessimisticPolicy.find(s) != pessimisticPolicy.end() ? pessimisticPolicy[s] : -1;
+		double lower = (s < pessimisticVals.size()) ? pessimisticVals[s] : 0.0;
+		double upper = (s < optimisticVals.size()) ? optimisticVals[s] : 0.0;
 
-		std::cout << it->first << " " << mu << " " << values[it->first] << std::endl;
+		std::cout << "state: " << s
+			<< " | action_opt: " << optAction
+			<< " | action_pess: " << pessAction
+			<< " | lower: " << lower
+			<< " | upper: " << upper << std::endl;
 	}
 	std::cout << std::endl;
 	return 0;

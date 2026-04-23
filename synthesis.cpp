@@ -4,14 +4,20 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <sstream>
+#include <string>
 #include <set>
 #include <vector>
 
 void readFile(const char* filename, MDP::SMDP &smdp,
 	std::vector<MDP::State>& vecState, std::vector<MDP::Action>& vecAction)
 {
-	unsigned stateNum, actNum, termState, termNum, cur, act, dest;
-	std::vector<unsigned int> stateTerm;
+	unsigned stateNum, actNum;
+	std::set<unsigned int> reachStates;
+	std::set<unsigned int> avoidStates;
+	unsigned int numClusters, clusterId, clusterSize;
+	unsigned int numRows, cur, act, numNonzero;
 	double prob;
 	std::ifstream fin (filename);
 
@@ -21,35 +27,60 @@ void readFile(const char* filename, MDP::SMDP &smdp,
 		return;
 	}
 	
-	// read the first 3 numbers
-	fin >> stateNum >> actNum >> termNum;
+	// line 1: number_of_states number_of_actions
+	fin >> stateNum >> actNum;
+	fin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
 
-	//std::cout << "StateNum = " << stateNum << "; actNum = " << actNum << "; termNum = " << termNum << std::endl;
-
-	// read terminal states
-	for (unsigned int i =0; i< termNum; i++)
+	// line 2: number_of_reach_states reach_state_1 ...
+	std::string line;
+	if (!std::getline(fin, line))
 	{
-		fin >> termState;
-		//std::cout << termState << std::endl;
-		stateTerm.push_back(termState);
+		std::cout << "Invalid file format: missing reach-state line" << std::endl;
+		return;
+	}
+	{
+		std::istringstream iss(line);
+		unsigned int reachNum = 0;
+		iss >> reachNum;
+		for (unsigned int i = 0; i < reachNum; i++)
+		{
+			unsigned int reachState = 0;
+			if (!(iss >> reachState))
+			{
+				std::cout << "Invalid file format: reach-state line has fewer states than declared" << std::endl;
+				return;
+			}
+			reachStates.insert(reachState);
+		}
 	}
 
-	// add smdp states with the correct value
+	// line 3: number_of_avoid_states avoid_state_1 ...
+	if (!std::getline(fin, line))
+	{
+		std::cout << "Invalid file format: missing avoid-state line" << std::endl;
+		return;
+	}
+	{
+		std::istringstream iss(line);
+		unsigned int avoidNum = 0;
+		iss >> avoidNum;
+		for (unsigned int i = 0; i < avoidNum; i++)
+		{
+			unsigned int avoidState = 0;
+			if (!(iss >> avoidState))
+			{
+				std::cout << "Invalid file format: avoid-state line has fewer states than declared" << std::endl;
+				return;
+			}
+			avoidStates.insert(avoidState);
+		}
+	}
+
+	// assign value 1 to reach states and 0 to avoid/non-terminal states
 	for (unsigned int i=0; i<stateNum; i++)
 	{
 		vecState.push_back(MDP::State(i));
-
-		bool termFlag = false;
-		for (unsigned int j=0 ; j<stateTerm.size(); j++)
-		{
-			if (stateTerm[j] == i)
-			{
-				termFlag = true;
-				break;
-			}
-		}
-
-		if (termFlag)
+		if (reachStates.find(i) != reachStates.end())
 			smdp.addState(&vecState[i], 1.0);
 		else
 			smdp.addState(&vecState[i], 0.0);
@@ -62,30 +93,46 @@ void readFile(const char* filename, MDP::SMDP &smdp,
 		smdp.addAction(&vecAction[i]);
 	}
 
-	// add transitions
-	while (!fin.eof())
+	// Read cluster dictionary.
+	// Format per line: cluster_id cluster_size state1 state2 ... stateN
+	fin >> numClusters;
+	std::vector<std::set<MDP::State::StateID> > clusters(numClusters);
+	for (unsigned int i = 0; i < numClusters; i++)
 	{
-		fin >> cur;
-		if (fin.eof())
-			break;
-
-		fin >> act >> dest >> prob;
-
-		bool termFlag = false;
-
-		//fin >> cur >> act >> dest >> pmin >> pmax;
-
-		for (unsigned int i = 0; i < stateTerm.size(); i++)
+		fin >> clusterId >> clusterSize;
+		if (clusterId >= numClusters)
 		{
-			if (stateTerm[i] == cur)
-			{
-				termFlag = true;
-				break;
-			}
+			std::cout << "Invalid cluster id " << clusterId << std::endl;
+			return;
 		}
 
-		if (!termFlag)
-			smdp.addTransition(cur, act, {dest}, prob);
+		for (unsigned int j = 0; j < clusterSize; j++)
+		{
+			unsigned int stateId;
+			fin >> stateId;
+			clusters[clusterId].insert(stateId);
+		}
+	}
+
+	// Read sparse transitions.
+	// Format per row: state action num_nonzero cluster_id1 prob1 cluster_id2 prob2 ...
+	fin >> numRows;
+	for (unsigned int row = 0; row < numRows; row++)
+	{
+		fin >> cur >> act >> numNonzero;
+
+		for (unsigned int k = 0; k < numNonzero; k++)
+		{
+			fin >> clusterId >> prob;
+			if (clusterId >= numClusters)
+			{
+				std::cout << "Invalid cluster id " << clusterId << std::endl;
+				return;
+			}
+
+			if (avoidStates.find(cur) == avoidStates.end() && reachStates.find(cur) == reachStates.end())
+				smdp.addTransition(cur, act, clusters[clusterId], prob);
+		}
 	}
 	fin.close();
 }
@@ -155,19 +202,22 @@ int main(int argc, char **argv)
 	//___________________________________________________________________________________________________
 	// SMDP SET VALUE ITERATION
 	//---------------------------------------------------------------------------------------------------
-	MDP::SetValueIteration ivi(smdp);
+	MDP::SetValueIteration svi(smdp);
 
 	MDP::SMDP::Policy policy;
 	std::vector<double> values;
 
 	// set the dicount rate
-	ivi.setDiscount(1.);
+	svi.setDiscount(1.);
 
 	// compute policy
 	if (strcmp(policyType,"pessimistic") == 0)
-		ivi.computePessimisticPolicy(policy, maxPolicy, values, iterationNum, eps);
+		svi.computePessimisticPolicy(policy, maxPolicy, values, iterationNum, eps);
 	else
-		ivi.computeOptimisticPolicy(policy, maxPolicy, values, iterationNum, eps);
+		svi.computeOptimisticPolicy(policy, maxPolicy, values, iterationNum, eps);
+
+	// Preserve synthesized values before evaluating the induced model.
+	std::vector<double> synthesizedValues = values;
 	//--------------------------------------------------------------------------------------------------
 
 
@@ -205,18 +255,19 @@ int main(int argc, char **argv)
 	//___________________________________________________________________________________________________
 	// SMC SET VALUE ITERATION
 	//---------------------------------------------------------------------------------------------------
-	MDP::SetValueIteration ivi_smc(smc);
+	MDP::SetValueIteration svi_smc(smc);
 
-	MDP::SMDP::Policy smcPolicy;
+	MDP::SMDP::Policy smcPolicyLower;
+	MDP::SMDP::Policy smcPolicyUpper;
+	std::vector<double> lowerValues;
+	std::vector<double> upperValues;
 
 	// set the dicount rate
-	ivi_smc.setDiscount(1.);
+	svi_smc.setDiscount(1.);
 
-	// compute policy
-	if (strcmp(policyType,"pessimistic") == 0)
-		ivi_smc.computeOptimisticPolicy(smcPolicy, maxPolicy, values, iterationNum, eps);
-	else
-		ivi_smc.computePessimisticPolicy(smcPolicy, maxPolicy, values, iterationNum, eps);
+	// Evaluate both lower and upper bounds on the induced single-action model.
+	svi_smc.computePessimisticPolicy(smcPolicyLower, maxPolicy, lowerValues, iterationNum, eps);
+	svi_smc.computeOptimisticPolicy(smcPolicyUpper, maxPolicy, upperValues, iterationNum, eps);
 
 	//--------------------------------------------------------------------------------------------------
 	
@@ -226,8 +277,11 @@ int main(int argc, char **argv)
 	for (MDP::SMDP::Policy::iterator it = policy.begin(); it != policy.end(); it++)
 	{
 		int mu = it->second;
-
-		std::cout << it->first << " " << mu << " " << values[it->first] << std::endl;
+		std::cout << "state: " << it->first
+			<< " | action: " << mu
+			// << " | synthesized: " << synthesizedValues[it->first]
+			<< " | lower: " << lowerValues[it->first]
+			<< " | upper: " << upperValues[it->first] << std::endl;
 	}
 	std::cout << std::endl;
 	return 0;

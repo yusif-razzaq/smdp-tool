@@ -49,15 +49,16 @@ void MDP::SetValueIteration::computePolicy(SMDP::Policy& policy, bool maxPolicy,
     // Iterate until the max change is < eps
     while ((iterationNum == -1 && u > eps ) || (iterationNum != -1 && iterations < iterationNum))
     {
-        u = bellmanUpdateMax(values, transitions, pessimistic);
+        u = bellmanUpdateMax(values, transitions, pessimistic, maxPolicy);
         iterations++;
     }
     
-    extractPolicyMax(values, policy, pessimistic);
+    extractPolicyMax(values, policy, pessimistic, maxPolicy);
 }
 
 // Updating the value function to maximize cost
-double MDP::SetValueIteration::bellmanUpdateMax(std::vector<double>& values, const MDPTransitions& transitions, bool pessimistic) const
+double MDP::SetValueIteration::bellmanUpdateMax(std::vector<double>& values, const MDPTransitions& transitions,
+    bool pessimistic, bool maxPolicy) const
 {
     double maxDiff = 0.0;
 
@@ -73,7 +74,9 @@ double MDP::SetValueIteration::bellmanUpdateMax(std::vector<double>& values, con
             continue;
         }
 
-        double best = -std::numeric_limits<double>::infinity();
+        double best = maxPolicy
+            ? -std::numeric_limits<double>::infinity()
+            : std::numeric_limits<double>::infinity();
 
         for (std::set<Action::ActionID>::const_iterator a = actions.begin(); a != actions.end(); ++a) {
             double actionValue = base;
@@ -104,8 +107,16 @@ double MDP::SetValueIteration::bellmanUpdateMax(std::vector<double>& values, con
             }
 
             actionValue *= discount_;
-            if (actionValue > best) 
-                best = actionValue;
+            if (maxPolicy)
+            {
+                if (actionValue > best)
+                    best = actionValue;
+            }
+            else
+            {
+                if (actionValue < best)
+                    best = actionValue;
+            }
         }
 
         newValues[s] = best;
@@ -127,18 +138,21 @@ double MDP::SetValueIteration::bellmanUpdateMax(std::vector<double>& values, con
 }
 
 // Extracts a policy that minimizes cost
-void MDP::SetValueIteration::extractPolicyMax(const std::vector<double>& values, SMDP::Policy& policy, bool pessimistic) const
+void MDP::SetValueIteration::extractPolicyMax(const std::vector<double>& values, SMDP::Policy& policy,
+    bool pessimistic, bool maxPolicy) const
 {
     policy.clear();
 
     // Need to map each state to an action
     for (unsigned int i = 0; i < smdp_.getNumStates(); ++i) {
-        double max = -std::numeric_limits<double>::infinity();
-        Action::ActionID maxAction = std::numeric_limits<Action::ActionID>::max();
+        double best = maxPolicy
+            ? -std::numeric_limits<double>::infinity()
+            : std::numeric_limits<double>::infinity();
+        Action::ActionID bestAction = std::numeric_limits<Action::ActionID>::max();
 
         const std::set<Action::ActionID>& actions = smdp_.getActionsAtState(i);
         if (actions.empty()) {
-            policy[i] = maxAction;
+            policy[i] = bestAction;
             continue;
         }
 
@@ -171,12 +185,24 @@ void MDP::SetValueIteration::extractPolicyMax(const std::vector<double>& values,
             }
             actionValue *= discount_;
 
-            if (actionValue > max) {
-                max = actionValue;
-                maxAction = *a;
+            if (maxPolicy)
+            {
+                if (actionValue > best)
+                {
+                    best = actionValue;
+                    bestAction = *a;
+                }
+            }
+            else
+            {
+                if (actionValue < best)
+                {
+                    best = actionValue;
+                    bestAction = *a;
+                }
             }
         }
 
-        policy[i] = maxAction;
+        policy[i] = bestAction;
     }
 }
