@@ -1,17 +1,166 @@
 #include <smdp/SMDP.hpp>
 #include <smdp/SetValueIteration.hpp>
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <cerrno>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <limits>
+#include <random>
 #include <sstream>
 #include <string>
 #include <set>
 #include <vector>
+#include <sys/stat.h>
+#include "tools.hpp"
+
+std::vector<std::string> splitCsvLine(const std::string& line)
+{
+	std::vector<std::string> tokens;
+	std::stringstream ss(line);
+	std::string token;
+	while (std::getline(ss, token, ','))
+	{
+		std::stringstream ts(token);
+		std::string trimmed;
+		ts >> trimmed;
+		if (!trimmed.empty())
+			tokens.push_back(trimmed);
+	}
+	return tokens;
+}
+
+std::set<MDP::State::StateID> randomSuccessorCluster(unsigned int stateNum, std::mt19937& rng)
+{
+	const unsigned int maxSucc = std::min(5u, stateNum);
+	const unsigned int minSucc = std::min(2u, maxSucc);
+
+	std::uniform_int_distribution<unsigned int> sizeDist(minSucc, maxSucc);
+	const unsigned int clusterSize = sizeDist(rng);
+
+	std::vector<unsigned int> pool;
+	pool.reserve(stateNum);
+	for (unsigned int i = 0; i < stateNum; i++)
+		pool.push_back(i);
+
+	std::shuffle(pool.begin(), pool.end(), rng);
+
+	std::set<MDP::State::StateID> cluster;
+	for (unsigned int i = 0; i < clusterSize; i++)
+		cluster.insert(pool[i]);
+
+	return cluster;
+}
+	
+void readCSVFile(const char* filename, MDP::SMDP &smdp,
+	std::vector<MDP::State>& vecState, std::vector<MDP::Action>& vecAction,
+	InputMetadata& metadata, unsigned long randomSeed)
+{
+	std::ifstream fin(filename);
+	if (!fin)
+	{
+		std::cout << "Could NOT open CSV file" << std::endl;
+		return;
+	}
+
+	std::string line;
+	if (!std::getline(fin, line))
+	{
+		std::cout << "Invalid CSV format: missing header line" << std::endl;
+		return;
+	}
+
+	std::vector<std::string> header = splitCsvLine(line);
+	if (header.size() != 3)
+	{
+		std::cout << "Invalid CSV format: first line must be num_states,num_actions,num_noise" << std::endl;
+		return;
+	}
+
+	const unsigned int stateNum = static_cast<unsigned int>(std::atoi(header[0].c_str()));
+	const unsigned int actNum = static_cast<unsigned int>(std::atoi(header[1].c_str()));
+	const unsigned int noiseNum = static_cast<unsigned int>(std::atoi(header[2].c_str()));
+	metadata.stateNum = stateNum;
+	metadata.actionNum = actNum;
+	metadata.noiseNum = noiseNum;
+	metadata.randomSeed = randomSeed;
+	metadata.modelFormat = "csv";
+
+	if (!std::getline(fin, line))
+	{
+		std::cout << "Invalid CSV format: missing noise probability line" << std::endl;
+		return;
+	}
+
+	std::vector<std::string> probTokens = splitCsvLine(line);
+	if (probTokens.size() != noiseNum)
+	{
+		std::cout << "Invalid CSV format: noise probability count " << probTokens.size() << " does not match num_noise " << noiseNum << std::endl;
+		return;
+	}
+
+	// States with no outgoing rows are treated as absorbing reach states.
+	for (unsigned int i = 0; i < stateNum; i++)
+	{
+		vecState.push_back(MDP::State(i));
+		smdp.addState(&vecState[i], 1.0);
+	}
+
+	for (unsigned int i = 0; i < actNum; i++)
+	{
+		vecAction.push_back(MDP::Action(i));
+		smdp.addAction(&vecAction[i]);
+	}
+
+	std::vector<double> noiseProb(noiseNum, 0.0);
+	for (unsigned int i = 0; i < noiseNum; i++)
+		noiseProb[i] = std::atof(probTokens[i].c_str());
+
+	std::mt19937 rng(static_cast<unsigned int>(randomSeed));
+
+	while (std::getline(fin, line))
+	{
+		if (line.empty())
+			continue;
+
+		std::vector<std::string> tokens = splitCsvLine(line);
+		if (tokens.size() != 3)
+			continue;
+
+		const unsigned int state = static_cast<unsigned int>(std::atoi(tokens[0].c_str())) - 1; // Assuming states are 1-indexed in CSV
+		const unsigned int action = static_cast<unsigned int>(std::atoi(tokens[1].c_str())) - 1; // Assuming actions are 1-indexed in CSV
+		const unsigned int noise = static_cast<unsigned int>(std::atoi(tokens[2].c_str())) - 1; // Assuming noise levels are 1-indexed in CSV
+
+		if (state >= stateNum || action >= actNum || noise >= noiseNum)
+			continue;
+
+		const std::set<MDP::State::StateID> cluster = randomSuccessorCluster(stateNum, rng);
+		const double p = noiseProb[noise];
+		smdp.addTransition(state, action, cluster, p);
+		smdp.setValue(state, 0.0); // Assuming the cost is the noise probability for this transition
+	}
+
+	// Normalize probabilities for each (state, action) to ensure valid distributions.
+	// for (size_t i = 0; i < transitions.size(); i++)
+	// {
+	// 	const std::pair<unsigned int, unsigned int> key =
+	// 		std::make_pair(transitions[i].state, transitions[i].action);
+	// 	const double total = pairTotals[key];
+	// 	if (total <= 0.0)
+	// 		continue;
+
+	// 	smdp.addTransition(transitions[i].state, transitions[i].action,
+	// 		transitions[i].cluster, transitions[i].prob / total);
+	// }
+}
 
 void readFile(const char* filename, MDP::SMDP &smdp,
-	std::vector<MDP::State>& vecState, std::vector<MDP::Action>& vecAction)
+	std::vector<MDP::State>& vecState, std::vector<MDP::Action>& vecAction,
+	InputMetadata& metadata)
 {
 	unsigned stateNum, actNum;
 	std::set<unsigned int> reachStates;
@@ -29,6 +178,11 @@ void readFile(const char* filename, MDP::SMDP &smdp,
 	
 	// line 1: number_of_states number_of_actions
 	fin >> stateNum >> actNum;
+	metadata.stateNum = stateNum;
+	metadata.actionNum = actNum;
+	metadata.noiseNum = 0;
+	metadata.randomSeed = 0;
+	metadata.modelFormat = "txt";
 	fin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
 
 	// line 2: number_of_reach_states reach_state_1 ...
@@ -142,6 +296,7 @@ int main(int argc, char **argv)
 	char* policyType;
 	double eps = 1e-4;
 	int iterationNum = -1;
+	unsigned long randomSeed = 0;
 	bool maxPolicy = true;
 	
 	if (argc < 3)
@@ -185,6 +340,11 @@ int main(int argc, char **argv)
 		iterationNum = atoi(argv[4]);
 	if (argc >= 6)
 		eps = atof(argv[5]);
+	if (argc >= 7)
+		randomSeed = std::strtoul(argv[6], NULL, 10);
+
+	typedef std::chrono::steady_clock Clock;
+	auto tStart = Clock::now();
 	
 	//___________________________________________________________________________________________________
 	// SETTING UP SMDP MODEL
@@ -192,11 +352,22 @@ int main(int argc, char **argv)
 	MDP::SMDP smdp;
 	std::vector<MDP::State> vecState;
 	std::vector<MDP::Action> vecAction;
+	InputMetadata metadata;
 
-	readFile(modelFilename, smdp, vecState, vecAction);
+	const std::string modelFile(modelFilename);
+	auto tBuildStart = Clock::now();
+	if (modelFile.size() >= 4 && modelFile.substr(modelFile.size() - 4) == ".csv")
+	{
+		if (randomSeed == 0)
+			randomSeed = static_cast<unsigned long>(std::random_device{}());
+		readCSVFile(modelFilename, smdp, vecState, vecAction, metadata, randomSeed);
+	}
+	else
+		readFile(modelFilename, smdp, vecState, vecAction, metadata);
 
 	// check if smdp is valid
 	smdp.isValid();
+	auto tBuildEnd = Clock::now();
 	//---------------------------------------------------------------------------------------------------
 
 	//___________________________________________________________________________________________________
@@ -211,10 +382,12 @@ int main(int argc, char **argv)
 	svi.setDiscount(1.);
 
 	// compute policy
+	auto tSolvePolicyStart = Clock::now();
 	if (strcmp(policyType,"pessimistic") == 0)
 		svi.computePessimisticPolicy(policy, maxPolicy, values, iterationNum, eps);
 	else
 		svi.computeOptimisticPolicy(policy, maxPolicy, values, iterationNum, eps);
+	auto tSolvePolicyEnd = Clock::now();
 
 	// Preserve synthesized values before evaluating the induced model.
 	std::vector<double> synthesizedValues = values;
@@ -226,6 +399,7 @@ int main(int argc, char **argv)
 	// build an SMC (new SMDP) with the computed policy to find the lower bounds for optimistic or upper bounds for pessimistic
 	//---------------------------------------------------------------------------------------------------
 	MDP::SMDP smc;
+	auto tBuildInducedStart = Clock::now();
 
 	unsigned int stateNum = smdp.getNumStates();
 	std::vector<MDP::State> vecStateSmc;
@@ -244,13 +418,15 @@ int main(int argc, char **argv)
 	// add the transition probabilities to smc
 	for (MDP::SMDP::Policy::iterator it = policy.begin(); it != policy.end(); it++)
 	{
-		std::vector<std::set<MDP::State::StateID> > dest = smdp.getDestinations(it->first, it->second);
-		for (unsigned int i = 0; i < dest.size(); i++)
+		const std::vector<MDP::SMDP::CompactTransition>& transitions = smdp.getCompactTransitions(it->first, it->second);
+		for (unsigned int i = 0; i < transitions.size(); i++)
 		{
-			double prob = smdp.getProbability(it->first, it->second, dest[i]);
-			smc.addTransition(it->first, 0, dest[i], prob);
-		}		
+			const std::set<MDP::State::StateID> destination(
+				transitions[i].destinationStates.begin(), transitions[i].destinationStates.end());
+			smc.addTransition(it->first, 0, destination, transitions[i].probability);
+		}
 	}
+	auto tBuildInducedEnd = Clock::now();
 
 	//___________________________________________________________________________________________________
 	// SMC SET VALUE ITERATION
@@ -266,11 +442,54 @@ int main(int argc, char **argv)
 	svi_smc.setDiscount(1.);
 
 	// Evaluate both lower and upper bounds on the induced single-action model.
+	auto tSolveBoundsStart = Clock::now();
 	svi_smc.computePessimisticPolicy(smcPolicyLower, maxPolicy, lowerValues, iterationNum, eps);
 	svi_smc.computeOptimisticPolicy(smcPolicyUpper, maxPolicy, upperValues, iterationNum, eps);
+	auto tSolveBoundsEnd = Clock::now();
 
 	//--------------------------------------------------------------------------------------------------
-	
+
+	const double buildMs = std::chrono::duration_cast<std::chrono::microseconds>(tBuildEnd - tBuildStart).count() / 1000.0;
+	const double solvePolicyMs = std::chrono::duration_cast<std::chrono::microseconds>(tSolvePolicyEnd - tSolvePolicyStart).count() / 1000.0;
+	const double buildInducedMs = std::chrono::duration_cast<std::chrono::microseconds>(tBuildInducedEnd - tBuildInducedStart).count() / 1000.0;
+	const double solveBoundsMs = std::chrono::duration_cast<std::chrono::microseconds>(tSolveBoundsEnd - tSolveBoundsStart).count() / 1000.0;
+	const long vmRssKB = readProcStatusValueKB("VmRSS:");
+	const long vmHwmKB = readProcStatusValueKB("VmHWM:");
+
+	const std::string benchDir = pickBenchDirectory();
+	if (!ensureDirectoryExists(benchDir))
+		std::cout << "Warning: could not create benchmark directory: " << benchDir << std::endl;
+
+	char tsBuf[32];
+	std::time_t now = std::time(NULL);
+	std::tm* tmNow = std::localtime(&now);
+	if (tmNow)
+		std::strftime(tsBuf, sizeof(tsBuf), "%Y%m%d-%H%M%S", tmNow);
+	else
+		std::snprintf(tsBuf, sizeof(tsBuf), "unknown-time");
+
+	const std::string benchPath =
+		benchDir + "/run-" + std::string(tsBuf) + "-" +
+		(maxPolicy ? "max" : "min") + "-" + policyType + ".json";
+
+	writeBenchJson(
+		benchPath,
+		modelFile,
+		policyType,
+		maxPolicy,
+		iterationNum,
+		eps,
+		metadata,
+		buildMs,
+		solvePolicyMs,
+		buildInducedMs,
+		solveBoundsMs,
+		vmRssKB,
+		vmHwmKB,
+		policy,
+		synthesizedValues,
+		lowerValues,
+		upperValues);
 
 	// print policy & bounds
 	std::cout << std::endl;
@@ -283,6 +502,10 @@ int main(int argc, char **argv)
 			<< " | lower: " << lowerValues[it->first]
 			<< " | upper: " << upperValues[it->first] << std::endl;
 	}
+	std::cout << "benchmark json: " << benchPath << std::endl;
 	std::cout << std::endl;
+	auto tEnd = Clock::now();
+	(void)tStart;
+	(void)tEnd;
 	return 0;
 }

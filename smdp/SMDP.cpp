@@ -10,6 +10,21 @@ using namespace MDP;
 
 namespace
 {
+    bool sameStates(const std::set<MDP::State::StateID>& lhs, const std::vector<MDP::State::StateID>& rhs)
+    {
+        if (lhs.size() != rhs.size())
+            return false;
+
+        std::set<MDP::State::StateID>::const_iterator it = lhs.begin();
+        for (size_t i = 0; i < rhs.size(); ++i, ++it)
+        {
+            if (*it != rhs[i])
+                return false;
+        }
+
+        return true;
+    }
+
     std::string clusterToLabel(const std::set<MDP::State::StateID>& cluster)
     {
         std::ostringstream ss;
@@ -28,6 +43,22 @@ namespace
         return ss.str();
     }
 
+    std::string clusterToLabel(const std::vector<MDP::State::StateID>& cluster)
+    {
+        std::ostringstream ss;
+        ss << "{";
+
+        for (size_t i = 0; i < cluster.size(); ++i)
+        {
+            ss << cluster[i];
+            if (i + 1 < cluster.size())
+                ss << ",";
+        }
+
+        ss << "}";
+        return ss.str();
+    }
+
     std::string clusterToNodeID(const std::set<MDP::State::StateID>& cluster)
     {
         std::ostringstream ss;
@@ -38,6 +69,20 @@ namespace
 
         for (std::set<MDP::State::StateID>::const_iterator it = cluster.begin(); it != cluster.end(); ++it)
             ss << "_" << *it;
+
+        return ss.str();
+    }
+
+    std::string clusterToNodeID(const std::vector<MDP::State::StateID>& cluster)
+    {
+        std::ostringstream ss;
+        ss << "q";
+
+        if (cluster.empty())
+            ss << "_empty";
+
+        for (size_t i = 0; i < cluster.size(); ++i)
+            ss << "_" << cluster[i];
 
         return ss.str();
     }
@@ -112,7 +157,7 @@ void MDP::SMDP::addTransition(State::StateID st, Action::ActionID act, std::set<
     }
 
     // Check if the transition already exists.
-    if (transitions_.find(Transition(st, act, dest)) != transitions_.end())
+    if (transitionExists(st, act, dest))
     {
         std::cout << "[Warning] Transition from state " << st << " using action " << act
                   << " to destination cluster " << clusterToLabel(dest) << " already exists. NOT adding transition." << std::endl;
@@ -123,8 +168,14 @@ void MDP::SMDP::addTransition(State::StateID st, Action::ActionID act, std::set<
         throw std::runtime_error("Transition probability must be in [0, 1]");
 
     // Add transition and maintain secondary indexes.
-    transitions_[Transition(st, act, dest)] = prob;
-    resultingClusters_[Result(st, act)].push_back(dest);
+
+    CompactTransition compactTransition;
+    compactTransition.probability = prob;
+    compactTransition.destinationStates.reserve(dest.size());
+    for (std::set<State::StateID>::const_iterator it = dest.begin(); it != dest.end(); ++it)
+        compactTransition.destinationStates.push_back(*it);
+    compactTransitions_[Result(st, act)].push_back(compactTransition);
+
     actionList_[st].insert(act);
 }
 
@@ -141,13 +192,25 @@ void MDP::SMDP::updateTransition(State::StateID st, Action::ActionID act, std::s
     if (prob < 0.0 || prob > 1.0)
         throw std::runtime_error("Transition probability must be in [0, 1]");
 
-    transitions_[Transition(st, act, dest)] = prob;
+    boost::unordered_map<Result, std::vector<CompactTransition>, ResultHash, ResultHash>::iterator it;
+    it = compactTransitions_.find(Result(st, act));
+    if (it != compactTransitions_.end())
+    {
+        for (size_t i = 0; i < it->second.size(); ++i)
+        {
+            if (sameStates(dest, it->second[i].destinationStates))
+            {
+                it->second[i].probability = prob;
+                break;
+            }
+        }
+    }
 }
 
 void MDP::SMDP::clear()
 {
-    transitions_.clear();
-    resultingClusters_.clear();
+    compactTransitions_.clear();
+    scratchDestinations_.clear();
     actionList_.clear();
 
     /*
@@ -178,36 +241,67 @@ const std::set<Action::ActionID>& MDP::SMDP::getActionsAtState(State::StateID st
 
 const std::vector<std::set<State::StateID>>& MDP::SMDP::getDestinations(State::StateID st, Action::ActionID act) const
 {
-    boost::unordered_map<Result, std::vector<std::set<State::StateID> >, ResultHash, ResultHash>::const_iterator it;
-    it = resultingClusters_.find(Result(st, act));
-
     static const std::vector<std::set<State::StateID> > NO_CLUSTERS;
 
-    if (it == resultingClusters_.end())
+    boost::unordered_map<Result, std::vector<CompactTransition>, ResultHash, ResultHash>::const_iterator it;
+    it = compactTransitions_.find(Result(st, act));
+    if (it == compactTransitions_.end())
         return NO_CLUSTERS;
 
-    return it->second;
+    scratchDestinations_.clear();
+    scratchDestinations_.reserve(it->second.size());
+    for (size_t i = 0; i < it->second.size(); ++i)
+        scratchDestinations_.push_back(std::set<State::StateID>(
+            it->second[i].destinationStates.begin(), it->second[i].destinationStates.end()));
+
+    return scratchDestinations_;
 }
 
 const double& MDP::SMDP::getProbability(State::StateID st, Action::ActionID act, std::set<State::StateID> dest) const
 {
-    boost::unordered_map<Transition, double, TransitionHash, TransitionHash>::const_iterator it;
-    it = transitions_.find(Transition(st, act, dest));
-
     static const double NO_PROBABILITY_VALUE = -1.0;
 
-    if (it == transitions_.end())
+    boost::unordered_map<Result, std::vector<CompactTransition>, ResultHash, ResultHash>::const_iterator it;
+    it = compactTransitions_.find(Result(st, act));
+    if (it == compactTransitions_.end())
         return NO_PROBABILITY_VALUE;
+
+    for (size_t i = 0; i < it->second.size(); ++i)
+    {
+        if (sameStates(dest, it->second[i].destinationStates))
+            return it->second[i].probability;
+    }
+
+    return NO_PROBABILITY_VALUE;
+}
+
+const std::vector<MDP::SMDP::CompactTransition>& MDP::SMDP::getCompactTransitions(State::StateID st, Action::ActionID act) const
+{
+    boost::unordered_map<Result, std::vector<CompactTransition>, ResultHash, ResultHash>::const_iterator it;
+    it = compactTransitions_.find(Result(st, act));
+
+    static const std::vector<CompactTransition> NO_COMPACT_TRANSITIONS;
+
+    if (it == compactTransitions_.end())
+        return NO_COMPACT_TRANSITIONS;
 
     return it->second;
 }
 
 bool MDP::SMDP::transitionExists(State::StateID st, Action::ActionID act, std::set<State::StateID> dest) const
 {
-    boost::unordered_map<Transition, double, TransitionHash, TransitionHash>::const_iterator it;
-    it = transitions_.find(Transition(st, act, dest));
+    boost::unordered_map<Result, std::vector<CompactTransition>, ResultHash, ResultHash>::const_iterator it;
+    it = compactTransitions_.find(Result(st, act));
+    if (it == compactTransitions_.end())
+        return false;
 
-    return it != transitions_.end();
+    for (size_t i = 0; i < it->second.size(); ++i)
+    {
+        if (sameStates(dest, it->second[i].destinationStates))
+            return true;
+    }
+
+    return false;
 }
 
 unsigned int MDP::SMDP::getNumStates(void) const
@@ -234,6 +328,15 @@ double MDP::SMDP::getValue(const State::StateID& st) const
     return it->second;
 }
 
+void MDP::SMDP::setValue(const State::StateID& st, double value)
+{
+    std::map<State::StateID, double>::iterator it = value_.find(st);
+    if (it == value_.end())
+        throw std::runtime_error("Attempting to set value for a state that does not exist in the SMDP");
+
+    it->second = value;
+}
+
 bool MDP::SMDP::isValid(void) const
 {
     bool valid = true;
@@ -247,9 +350,9 @@ bool MDP::SMDP::isValid(void) const
         std::set<Action::ActionID>::const_iterator it;
         for (it = actions.begin(); it != actions.end() && valid; ++it)
         {
-            const std::vector<std::set<State::StateID> >& destinations = getDestinations(st, *it);
+            const std::vector<CompactTransition>& transitions = getCompactTransitions(st, *it);
 
-            if (destinations.empty())
+            if (transitions.empty())
             {
                 valid = false;
                 std::cout << "Invalid SMDP (state " << st << " action " << *it
@@ -259,9 +362,9 @@ bool MDP::SMDP::isValid(void) const
 
             double sumProb = 0.0;
 
-            for (size_t k = 0; k < destinations.size() && valid; ++k)
+            for (size_t k = 0; k < transitions.size() && valid; ++k)
             {
-                const double prob = getProbability(st, *it, destinations[k]);
+                const double prob = transitions[k].probability;
                 sumProb += prob;
 
                 if (prob < 0.0 || prob > 1.0)
@@ -297,22 +400,24 @@ void MDP::SMDP::makeProbabilitiesValid(void)
         std::set<Action::ActionID>::const_iterator it;
         for (it = actions.begin(); it != actions.end(); ++it)
         {
-            const std::vector<std::set<State::StateID> >& destinations = getDestinations(st, *it);
+            boost::unordered_map<Result, std::vector<CompactTransition>, ResultHash, ResultHash>::iterator transIt;
+            transIt = compactTransitions_.find(Result(st, *it));
+            if (transIt == compactTransitions_.end())
+                continue;
+
+            std::vector<CompactTransition>& transitions = transIt->second;
             double sumProb = 0.0;
 
-            for (size_t k = 0; k < destinations.size(); ++k)
-                sumProb += getProbability(st, *it, destinations[k]);
+            for (size_t k = 0; k < transitions.size(); ++k)
+                sumProb += transitions[k].probability;
 
             if (std::fabs(sumProb) < epsilon)
                 continue;
 
             if (std::fabs(1.0 - sumProb) > 1e-6)
             {
-                for (size_t k = 0; k < destinations.size(); ++k)
-                {
-                    const double prob = getProbability(st, *it, destinations[k]);
-                    transitions_[Transition(st, *it, destinations[k])] = prob / sumProb;
-                }
+                for (size_t k = 0; k < transitions.size(); ++k)
+                    transitions[k].probability /= sumProb;
             }
         }
     }
@@ -349,15 +454,15 @@ void MDP::SMDP::drawPolicy(const MDP::SMDP::Policy& policy, std::ostream& o) con
             throw std::runtime_error("Failed to find action for a state in the policy");
 
         MDP::Action::ActionID act = it->second;
-        const std::vector<std::set<State::StateID> >& destinations = getDestinations(stateit->second->getID(), act);
-        for (size_t j = 0; j < destinations.size(); ++j)
+        const std::vector<CompactTransition>& transitions = getCompactTransitions(stateit->second->getID(), act);
+        for (size_t j = 0; j < transitions.size(); ++j)
         {
-            const std::string clusterNodeID = clusterToNodeID(destinations[j]);
-            const std::string clusterLabel = clusterToLabel(destinations[j]);
+            const std::string clusterNodeID = clusterToNodeID(transitions[j].destinationStates);
+            const std::string clusterLabel = clusterToLabel(transitions[j].destinationStates);
 
             o << clusterNodeID << " [shape=ellipse,label=\"" << clusterLabel << "\"]" << std::endl;
 
-            const double probability = getProbability(stateit->second->getID(), act, destinations[j]);
+            const double probability = transitions[j].probability;
             o << std::setprecision(6) << stateit->second->getID() << " -> " << clusterNodeID
               << " [label=\"" << probability << "\"]" << std::endl;
         }

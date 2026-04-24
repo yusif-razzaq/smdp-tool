@@ -19,6 +19,12 @@ namespace MDP
         public:
             typedef std::map<State::StateID, Action::ActionID> Policy;
 
+            struct CompactTransition
+            {
+                std::vector<State::StateID> destinationStates;
+                double probability;
+            };
+
             static const std::set<Action::ActionID>  NO_ACTIONS;
             static const std::vector<State::StateID> NO_STATES;
             static const std::pair<double, double>   NO_PROBABILITY;
@@ -53,6 +59,8 @@ namespace MDP
             unsigned int getNumActions(State::StateID st) const;
             /// Retrieve the value associated with a particular state
             double getValue(const State::StateID& st) const;
+            /// Update the value associated with a particular state
+            void setValue(const State::StateID& st, double value);
 
             /// Return the set of valid actions for the given state
             const std::set<Action::ActionID>& getActionsAtState(State::StateID st) const;
@@ -60,6 +68,8 @@ namespace MDP
             const std::vector<std::set<State::StateID>>& getDestinations(State::StateID st, Action::ActionID act) const;
             /// Return the probability for the state-action-destination pair
             const double& getProbability(State::StateID st, Action::ActionID act, std::set<State::StateID> dest) const;
+            /// Return compact transitions for the given state-action pair.
+            const std::vector<CompactTransition>& getCompactTransitions(State::StateID st, Action::ActionID act) const;
             /// Return true if a transition already exists between this state/action/destination triple
             bool transitionExists(State::StateID st, Action::ActionID act, std::set<State::StateID> dest) const;
 
@@ -72,11 +82,10 @@ namespace MDP
             void drawPolicy(const Policy& policy, std::ostream& o=std::cout) const;
 
         protected:
-
-            /// A mapping of (s,a,q') to the probability of executing action a at state s and ending up at cluster q'.
-            boost::unordered_map<Transition, double, TransitionHash, TransitionHash>    transitions_;
-            /// A mapping of (s,a) to the list of resulting clusters that the system could end up in
-            boost::unordered_map<Result, std::vector<std::set<State::StateID>>, ResultHash, ResultHash> resultingClusters_;
+            /// A compact, contiguous representation of transitions for fast iteration.
+            boost::unordered_map<Result, std::vector<CompactTransition>, ResultHash, ResultHash> compactTransitions_;
+            /// Transient storage used to provide backward-compatible getDestinations API.
+            mutable std::vector<std::set<State::StateID> > scratchDestinations_;
             /// A mapping of states to the possible actions available
             boost::unordered_map<State::StateID, std::set<Action::ActionID> >                 actionList_;
 

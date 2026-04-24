@@ -36,13 +36,34 @@ namespace MDP
         void computePolicy(SMDP::Policy& policy, bool maxPolicy, int iterationNum, double eps, 
             std::vector<double>& values, bool pessimistic) const;
 
-        typedef boost::unordered_map<Transition, double, TransitionHash, TransitionHash> MDPTransitions;
+        struct ClusterCache
+        {
+            double probability;
+            std::vector<State::StateID> states;
+        };
 
-        double bellmanUpdateMax(std::vector<double>& values, const MDPTransitions& transitions,
+        struct ActionCache
+        {
+            Action::ActionID actionId;
+            std::vector<ClusterCache> clusters;
+        };
+
+        struct StateCache
+        {
+            double baseValue;
+            std::vector<ActionCache> actions;
+        };
+
+        typedef std::vector<StateCache> TransitionCache;
+
+        TransitionCache buildTransitionCache() const;
+
+        double bellmanUpdateMax(std::vector<double>& values, const TransitionCache& cache,
             bool pessimistic, bool maxPolicy) const;
 
         void extractPolicyMax(const std::vector<double>& values,
-                      SMDP::Policy& policy, bool pessimistic, bool maxPolicy) const;
+                      SMDP::Policy& policy, const TransitionCache& cache,
+                      bool pessimistic, bool maxPolicy) const;
 
         const SMDP& smdp_;
         double discount_;
