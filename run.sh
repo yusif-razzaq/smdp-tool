@@ -17,6 +17,5 @@ make -j"$(nproc)"
 #   3. modelFile              - path to .txt or .csv model file
 #   4. iterationNum (opt)     - max iterations (default: -1 = auto)
 #   5. epsilon (opt)          - convergence threshold (default: 1e-4)
-#   6. randomSeed (opt)       - random seed for random cluster generation (default: 0)
 # Example: ./run.sh maximize optimistic ../problems/example.txt 1000 1e-5
 "$BUILD_DIR/synthesis" "$@"

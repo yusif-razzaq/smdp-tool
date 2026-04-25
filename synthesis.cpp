@@ -1,6 +1,5 @@
 #include <smdp/SMDP.hpp>
 #include <smdp/SetValueIteration.hpp>
-#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -33,37 +32,16 @@ std::vector<std::string> splitCsvLine(const std::string& line)
 	return tokens;
 }
 
-std::set<MDP::State::StateID> randomSuccessorCluster(unsigned int stateNum, std::mt19937& rng)
-{
-	const unsigned int maxSucc = std::min(5u, stateNum);
-	const unsigned int minSucc = std::min(2u, maxSucc);
-
-	std::uniform_int_distribution<unsigned int> sizeDist(minSucc, maxSucc);
-	const unsigned int clusterSize = sizeDist(rng);
-
-	std::vector<unsigned int> pool;
-	pool.reserve(stateNum);
-	for (unsigned int i = 0; i < stateNum; i++)
-		pool.push_back(i);
-
-	std::shuffle(pool.begin(), pool.end(), rng);
-
-	std::set<MDP::State::StateID> cluster;
-	for (unsigned int i = 0; i < clusterSize; i++)
-		cluster.insert(pool[i]);
-
-	return cluster;
-}
 	
 void readCSVFile(const char* filename, MDP::SMDP &smdp,
 	std::vector<MDP::State>& vecState, std::vector<MDP::Action>& vecAction,
-	InputMetadata& metadata, unsigned long randomSeed)
+	InputMetadata& metadata)
 {
 	std::ifstream fin(filename);
 	if (!fin)
 	{
 		std::cout << "Could NOT open CSV file" << std::endl;
-		return;
+		exit(1);
 	}
 
 	std::string line;
@@ -86,7 +64,6 @@ void readCSVFile(const char* filename, MDP::SMDP &smdp,
 	metadata.stateNum = stateNum;
 	metadata.actionNum = actNum;
 	metadata.noiseNum = noiseNum;
-	metadata.randomSeed = randomSeed;
 	metadata.modelFormat = "csv";
 
 	if (!std::getline(fin, line))
@@ -197,7 +174,6 @@ void readFile(const char* filename, MDP::SMDP &smdp,
 	metadata.stateNum = stateNum;
 	metadata.actionNum = actNum;
 	metadata.noiseNum = 0;
-	metadata.randomSeed = 0;
 	metadata.modelFormat = "txt";
 	fin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
 
@@ -312,7 +288,6 @@ int main(int argc, char **argv)
 	char* policyType;
 	double eps = 1e-4;
 	int iterationNum = -1;
-	unsigned long randomSeed = 0;
 	bool maxPolicy = true;
 	
 	if (argc < 3)
@@ -356,8 +331,6 @@ int main(int argc, char **argv)
 		iterationNum = atoi(argv[4]);
 	if (argc >= 6)
 		eps = atof(argv[5]);
-	if (argc >= 7)
-		randomSeed = std::strtoul(argv[6], NULL, 10);
 
 	typedef std::chrono::steady_clock Clock;
 	auto tStart = Clock::now();
@@ -373,11 +346,7 @@ int main(int argc, char **argv)
 	const std::string modelFile(modelFilename);
 	auto tBuildStart = Clock::now();
 	if (modelFile.size() >= 4 && modelFile.substr(modelFile.size() - 4) == ".csv")
-	{
-		if (randomSeed == 0)
-			randomSeed = static_cast<unsigned long>(std::random_device{}());
-		readCSVFile(modelFilename, smdp, vecState, vecAction, metadata, randomSeed);
-	}
+		readCSVFile(modelFilename, smdp, vecState, vecAction, metadata);
 	else
 		readFile(modelFilename, smdp, vecState, vecAction, metadata);
 

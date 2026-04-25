@@ -14,7 +14,3 @@ target_include_directories(smdp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_executable(synthesis ${CMAKE_CURRENT_SOURCE_DIR}/synthesis.cpp)
 target_link_libraries(synthesis PRIVATE smdp)
 target_include_directories(synthesis PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-
-add_executable(modelChecking ${CMAKE_CURRENT_SOURCE_DIR}/modelChecking.cpp)
-target_link_libraries(modelChecking PRIVATE smdp)
-target_include_directories(modelChecking PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

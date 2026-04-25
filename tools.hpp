@@ -9,7 +9,6 @@
 #include <iostream>
 #include <map>
 #include <limits>
-#include <random>
 #include <sstream>
 #include <string>
 #include <set>
@@ -23,11 +22,10 @@ struct InputMetadata
 	unsigned int stateNum;
 	unsigned int actionNum;
 	unsigned int noiseNum;
-	unsigned long randomSeed;
 	std::string modelFormat;
 
 	InputMetadata()
-		: stateNum(0), actionNum(0), noiseNum(0), randomSeed(0), modelFormat("txt")
+		: stateNum(0), actionNum(0), noiseNum(0), modelFormat("txt")
 	{}
 };
 
@@ -66,12 +64,12 @@ namespace
 	std::string pickBenchDirectory()
 	{
 		struct stat st;
-		if (stat("bench", &st) == 0 && S_ISDIR(st.st_mode))
-			return "bench";
-		if (stat("../bench", &st) == 0 && S_ISDIR(st.st_mode))
-			return "../bench";
-		if (ensureDirectoryExists("bench"))
-			return "bench";
+		if (stat("results", &st) == 0 && S_ISDIR(st.st_mode))
+			return "results";
+		if (stat("../results", &st) == 0 && S_ISDIR(st.st_mode))
+			return "../results";
+		if (ensureDirectoryExists("results"))
+			return "results";
 		return "../bench";
 	}
 
@@ -132,7 +130,6 @@ namespace
 		fout << "    \"num_states\": " << metadata.stateNum << ",\n";
 		fout << "    \"num_actions\": " << metadata.actionNum << ",\n";
 		fout << "    \"num_noise\": " << metadata.noiseNum << ",\n";
-		fout << "    \"random_seed\": " << metadata.randomSeed << ",\n";
 		fout << "    \"policy_type\": \"" << policyType << "\",\n";
 		fout << "    \"policy_direction\": \"" << (maxPolicy ? "maximize" : "minimize") << "\",\n";
 		fout << "    \"iteration_limit\": " << iterationNum << ",\n";
