@@ -10,7 +10,6 @@
 #include <iostream>
 #include <map>
 #include <limits>
-#include <random>
 #include <sstream>
 #include <string>
 #include <set>
@@ -120,15 +119,13 @@ void readCSVFile(const char* filename, MDP::SMDP &smdp,
 	for (unsigned int i = 0; i < noiseNum; i++)
 		noiseProb[i] = std::atof(probTokens[i].c_str());
 
-	std::mt19937 rng(static_cast<unsigned int>(randomSeed));
-
 	while (std::getline(fin, line))
 	{
 		if (line.empty())
 			continue;
 
 		std::vector<std::string> tokens = splitCsvLine(line);
-		if (tokens.size() != 3)
+		if (tokens.size() < 4)
 			continue;
 
 		const unsigned int state = static_cast<unsigned int>(std::atoi(tokens[0].c_str())) - 1; // Assuming states are 1-indexed in CSV
@@ -138,11 +135,30 @@ void readCSVFile(const char* filename, MDP::SMDP &smdp,
 		if (state >= stateNum || action >= actNum || noise >= noiseNum)
 			continue;
 
-		const std::set<MDP::State::StateID> cluster = randomSuccessorCluster(stateNum, rng);
+		std::set<MDP::State::StateID> cluster;
+		for (size_t i = 3; i < tokens.size(); ++i)
+		{
+			const unsigned int successor = static_cast<unsigned int>(std::atoi(tokens[i].c_str())) - 1;
+			if (successor >= stateNum)
+			{
+				std::cout << "Invalid successor state id " << tokens[i] << std::endl;
+				return;
+			}
+			cluster.insert(successor);
+		}
+
+		if (cluster.empty())
+		{
+			std::cout << "Invalid CSV format: transition row must include at least one successor state" << std::endl;
+			return;
+		}
+		
 		const double p = noiseProb[noise];
 		smdp.addTransition(state, action, cluster, p);
 		smdp.setValue(state, 0.0); // Assuming the cost is the noise probability for this transition
 	}
+
+	smdp.setValue(stateNum - 1, 0.0); // Assuming the last state is an avoid state
 
 	// Normalize probabilities for each (state, action) to ensure valid distributions.
 	// for (size_t i = 0; i < transitions.size(); i++)
@@ -469,8 +485,7 @@ int main(int argc, char **argv)
 		std::snprintf(tsBuf, sizeof(tsBuf), "unknown-time");
 
 	const std::string benchPath =
-		benchDir + "/run-" + std::string(tsBuf) + "-" +
-		(maxPolicy ? "max" : "min") + "-" + policyType + ".json";
+		benchDir + "/" + std::string(tsBuf) + ".json";
 
 	writeBenchJson(
 		benchPath,
@@ -492,16 +507,19 @@ int main(int argc, char **argv)
 		upperValues);
 
 	// print policy & bounds
-	std::cout << std::endl;
-	for (MDP::SMDP::Policy::iterator it = policy.begin(); it != policy.end(); it++)
-	{
-		int mu = it->second;
-		std::cout << "state: " << it->first
-			<< " | action: " << mu
-			// << " | synthesized: " << synthesizedValues[it->first]
-			<< " | lower: " << lowerValues[it->first]
-			<< " | upper: " << upperValues[it->first] << std::endl;
+	if (false) {
+		std::cout << std::endl;
+		for (MDP::SMDP::Policy::iterator it = policy.begin(); it != policy.end(); it++)
+		{
+			int mu = it->second;
+			std::cout << "state: " << it->first
+				<< " | action: " << mu
+				// << " | synthesized: " << synthesizedValues[it->first]
+				<< " | lower: " << lowerValues[it->first]
+				<< " | upper: " << upperValues[it->first] << std::endl;
+		}
 	}
+
 	std::cout << "benchmark json: " << benchPath << std::endl;
 	std::cout << std::endl;
 	auto tEnd = Clock::now();

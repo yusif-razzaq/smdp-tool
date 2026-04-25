@@ -156,16 +156,31 @@ void MDP::SMDP::addTransition(State::StateID st, Action::ActionID act, std::set<
         return;
     }
 
-    // Check if the transition already exists.
-    if (transitionExists(st, act, dest))
-    {
-        std::cout << "[Warning] Transition from state " << st << " using action " << act
-                  << " to destination cluster " << clusterToLabel(dest) << " already exists. NOT adding transition." << std::endl;
-        return;
-    }
-
     if (prob < 0.0 || prob > 1.0)
         throw std::runtime_error("Transition probability must be in [0, 1]");
+
+    // Check if the transition already exists.
+    boost::unordered_map<Result, std::vector<CompactTransition>, ResultHash, ResultHash>::iterator it;
+    it = compactTransitions_.find(Result(st, act));
+    if (it != compactTransitions_.end())
+    {
+        for (size_t i = 0; i < it->second.size(); ++i)
+        {
+            if (sameStates(dest, it->second[i].destinationStates))
+            {
+                const double newProbability = it->second[i].probability + prob;
+                if (newProbability > 1.0 + 1e-12)
+                {
+                    std::cout << "[Warning] Transition from state " << st << " using action " << act
+                              << " to destination cluster " << clusterToLabel(dest)
+                              << " exceeds probability 1.0 after accumulation (" << newProbability << ")." << std::endl;
+                }
+
+                it->second[i].probability = newProbability;
+                return;
+            }
+        }
+    }
 
     // Add transition and maintain secondary indexes.
 
