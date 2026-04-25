@@ -25,7 +25,7 @@ struct InputMetadata
 	std::string modelFormat;
 
 	InputMetadata()
-		: stateNum(0), actionNum(0), noiseNum(0), modelFormat("txt")
+		: stateNum(0), actionNum(0), noiseNum(0), modelFormat("csv")
 	{}
 };
 

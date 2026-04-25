@@ -35,14 +35,14 @@ Or use:
 ## Run Synthesis
 
 ```bash
-./run.sh maximize optimistic ../problems/example.txt
+./run.sh maximize optimistic ../problems/example1.csv
 ```
 
 Arguments:
 
 1. policy direction: `maximize` or `minimize`
 2. policy type: `pessimistic` or `optimistic`
-3. model path: `.txt` or `.csv`
+3. model path: `.csv` only
 4. optional iteration limit (default `-1`)
 5. optional epsilon (default `1e-4`)
 
@@ -50,14 +50,6 @@ Example with all options:
 
 ```bash
 ./run.sh maximize optimistic ../problems/example1.csv 100 0.001
-```
-
-## Run Model Checking
-
-After building, run directly from `build/`:
-
-```bash
-./build/modelChecking maximize optimistic ../problems/example.txt
 ```
 
 ## Output
@@ -76,4 +68,4 @@ A result JSON file is also written to `results/` with:
 
 ## Input Formats
 
-See `problems/README.txt` for the full and current TXT/CSV model definitions.
+Only CSV models are supported. See `problems/README.txt` for the CSV definition.

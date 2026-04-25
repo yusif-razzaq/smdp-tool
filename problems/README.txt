@@ -1,7 +1,41 @@
 Problem definition files for the SMDP synthesis tool.
 
 ========================================
-TXT Format (cluster dictionary)
+CSV Format (explicit successors)
+========================================
+
+Layout:
+
+1) num_states,num_actions,num_noise
+2) noise_prob_1,noise_prob_2,...,noise_prob_num_noise
+3+) transition rows:
+
+    state,action,noise,successor_1,successor_2,...,successor_k
+
+Semantics:
+
+- state/action/noise in rows are 1-based in CSV and converted internally to 0-based
+- successors in columns 4+ define the destination cluster explicitly
+- each row contributes probability noise_prob_noise to its (state, action, cluster)
+- if the same (state, action, cluster) appears multiple times, probabilities are accumulated
+- states with no outgoing transition rows are treated as absorbing reach states
+- transition rows must include at least one successor state
+
+Example row:
+
+- 1,1,200,26,27,28,29
+
+means:
+
+- (state=1, action=1, noise=200) transitions to cluster {26,27,28,29}
+
+Reference:
+
+- problems/example1.csv
+Problem definition files for the SMDP synthesis tool.
+
+========================================
+CSV Format (cluster dictionary)
 ========================================
 
 Layout:

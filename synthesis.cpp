@@ -8,13 +8,12 @@
 #include <fstream>
 #include <iostream>
 #include <map>
-#include <limits>
 #include <sstream>
 #include <string>
 #include <set>
 #include <vector>
 #include <sys/stat.h>
-#include "tools.hpp"
+#include "smdp/tools.hpp"
 
 std::vector<std::string> splitCsvLine(const std::string& line)
 {
@@ -151,138 +150,6 @@ void readCSVFile(const char* filename, MDP::SMDP &smdp,
 	// }
 }
 
-void readFile(const char* filename, MDP::SMDP &smdp,
-	std::vector<MDP::State>& vecState, std::vector<MDP::Action>& vecAction,
-	InputMetadata& metadata)
-{
-	unsigned stateNum, actNum;
-	std::set<unsigned int> reachStates;
-	std::set<unsigned int> avoidStates;
-	unsigned int numClusters, clusterId, clusterSize;
-	unsigned int numRows, cur, act, numNonzero;
-	double prob;
-	std::ifstream fin (filename);
-
-	if (!fin)
-	{
-		std::cout << "Could NOT open the file" << std::endl;
-		return;
-	}
-	
-	// line 1: number_of_states number_of_actions
-	fin >> stateNum >> actNum;
-	metadata.stateNum = stateNum;
-	metadata.actionNum = actNum;
-	metadata.noiseNum = 0;
-	metadata.modelFormat = "txt";
-	fin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-
-	// line 2: number_of_reach_states reach_state_1 ...
-	std::string line;
-	if (!std::getline(fin, line))
-	{
-		std::cout << "Invalid file format: missing reach-state line" << std::endl;
-		return;
-	}
-	{
-		std::istringstream iss(line);
-		unsigned int reachNum = 0;
-		iss >> reachNum;
-		for (unsigned int i = 0; i < reachNum; i++)
-		{
-			unsigned int reachState = 0;
-			if (!(iss >> reachState))
-			{
-				std::cout << "Invalid file format: reach-state line has fewer states than declared" << std::endl;
-				return;
-			}
-			reachStates.insert(reachState);
-		}
-	}
-
-	// line 3: number_of_avoid_states avoid_state_1 ...
-	if (!std::getline(fin, line))
-	{
-		std::cout << "Invalid file format: missing avoid-state line" << std::endl;
-		return;
-	}
-	{
-		std::istringstream iss(line);
-		unsigned int avoidNum = 0;
-		iss >> avoidNum;
-		for (unsigned int i = 0; i < avoidNum; i++)
-		{
-			unsigned int avoidState = 0;
-			if (!(iss >> avoidState))
-			{
-				std::cout << "Invalid file format: avoid-state line has fewer states than declared" << std::endl;
-				return;
-			}
-			avoidStates.insert(avoidState);
-		}
-	}
-
-	// assign value 1 to reach states and 0 to avoid/non-terminal states
-	for (unsigned int i=0; i<stateNum; i++)
-	{
-		vecState.push_back(MDP::State(i));
-		if (reachStates.find(i) != reachStates.end())
-			smdp.addState(&vecState[i], 1.0);
-		else
-			smdp.addState(&vecState[i], 0.0);
-	}
-
-	// add actions
-	for (unsigned int i =0; i < actNum; i++)
-	{
-		vecAction.push_back(MDP::Action(i));
-		smdp.addAction(&vecAction[i]);
-	}
-
-	// Read cluster dictionary.
-	// Format per line: cluster_id cluster_size state1 state2 ... stateN
-	fin >> numClusters;
-	std::vector<std::set<MDP::State::StateID> > clusters(numClusters);
-	for (unsigned int i = 0; i < numClusters; i++)
-	{
-		fin >> clusterId >> clusterSize;
-		if (clusterId >= numClusters)
-		{
-			std::cout << "Invalid cluster id " << clusterId << std::endl;
-			return;
-		}
-
-		for (unsigned int j = 0; j < clusterSize; j++)
-		{
-			unsigned int stateId;
-			fin >> stateId;
-			clusters[clusterId].insert(stateId);
-		}
-	}
-
-	// Read sparse transitions.
-	// Format per row: state action num_nonzero cluster_id1 prob1 cluster_id2 prob2 ...
-	fin >> numRows;
-	for (unsigned int row = 0; row < numRows; row++)
-	{
-		fin >> cur >> act >> numNonzero;
-
-		for (unsigned int k = 0; k < numNonzero; k++)
-		{
-			fin >> clusterId >> prob;
-			if (clusterId >= numClusters)
-			{
-				std::cout << "Invalid cluster id " << clusterId << std::endl;
-				return;
-			}
-
-			if (avoidStates.find(cur) == avoidStates.end() && reachStates.find(cur) == reachStates.end())
-				smdp.addTransition(cur, act, clusters[clusterId], prob);
-		}
-	}
-	fin.close();
-}
-
 int main(int argc, char **argv)
 {
 	char* policyType;
@@ -294,7 +161,7 @@ int main(int argc, char **argv)
 	{
 		std::cout << std::endl;
 		std::cout << "**** need to specify a policy type (maximize/minimize pessimistic/optimistic) ****" << std::endl;
-		std::cout << "inputs: (maximize/minimize) (pessimistic/optimistic) modelFile NumberOfIterations(optional) epsilon(optional)" << std::endl;
+		std::cout << "inputs: (maximize/minimize) (pessimistic/optimistic) modelFile.csv NumberOfIterations(optional) epsilon(optional)" << std::endl;
 		std::cout << std::endl;
 		return 0;
 	}
@@ -345,10 +212,12 @@ int main(int argc, char **argv)
 
 	const std::string modelFile(modelFilename);
 	auto tBuildStart = Clock::now();
-	if (modelFile.size() >= 4 && modelFile.substr(modelFile.size() - 4) == ".csv")
-		readCSVFile(modelFilename, smdp, vecState, vecAction, metadata);
-	else
-		readFile(modelFilename, smdp, vecState, vecAction, metadata);
+	if (modelFile.size() < 4 || modelFile.substr(modelFile.size() - 4) != ".csv")
+	{
+		std::cout << "Unsupported model format: only .csv files are supported." << std::endl;
+		return 1;
+	}
+	readCSVFile(modelFilename, smdp, vecState, vecAction, metadata);
 
 	// check if smdp is valid
 	smdp.isValid();
